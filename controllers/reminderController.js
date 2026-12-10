@@ -1,7 +1,7 @@
 const Reminder = require("../models/Reminder");
 const { findOwnedPet } = require("./petController");
 const { addRewardPoints } = require("../utils/rewardService");
-const { sanitizeRecurrence, toLegacyRepeat } = require("../utils/recurrence");
+const { ReminderInputError, buildReminderSchedule, planCompletion } = require("../utils/recurrence");
 const { isValidObjectId, formatReminder, sendServerError } = require("../utils/helpers");
 
 const COMPLETE_REWARD_POINTS = 10;
@@ -36,9 +36,29 @@ async function getReminders(req, res) {
     }
 }
 
+function cleanDescription(value) {
+    const text = value === undefined || value === null ? "" : String(value).trim();
+    if (text.length > 500) {
+        return { error: "Description must be 500 characters or less." };
+    }
+    return { text };
+}
+
 async function createReminder(req, res) {
     try {
-        const { pet, title, type, description, date, time, repeat, recurrence } = req.body;
+        const {
+            pet,
+            title,
+            type,
+            description,
+            date,
+            time,
+            repeat,
+            recurrence,
+            timezone,
+            notificationsEnabled,
+            earlyOffsetMinutes
+        } = req.body;
 
         if (!title || !String(title).trim()) {
             return res.status(400).json({ message: "Reminder title is required" });
@@ -48,27 +68,48 @@ async function createReminder(req, res) {
             return res.status(400).json({ message: "A reminder must belong to a pet" });
         }
 
+        const descriptionResult = cleanDescription(description);
+        if (descriptionResult.error) {
+            return res.status(400).json({ message: descriptionResult.error });
+        }
+
         const petResult = await findOwnedPet(pet, req.user.id);
         if (petResult.error) {
             return res.status(petResult.error.status).json({ message: petResult.error.message });
         }
 
-        const normalizedRecurrence = sanitizeRecurrence(recurrence, repeat);
+        const schedule = buildReminderSchedule({
+            date,
+            time,
+            timezone,
+            recurrence,
+            repeat,
+            notificationsEnabled,
+            earlyOffsetMinutes
+        });
         const reminder = await Reminder.create({
             owner: req.user.id,
             pet: petResult.pet._id,
             title: String(title).trim(),
             type,
-            description,
-            date: date || undefined,
-            time,
-            repeat: toLegacyRepeat(normalizedRecurrence),
-            recurrence: normalizedRecurrence
+            description: descriptionResult.text,
+            date: schedule.date,
+            time: schedule.time,
+            timezone: schedule.timezone,
+            repeat: schedule.repeat,
+            recurrence: schedule.recurrence,
+            nextOccurrence: schedule.nextOccurrence,
+            notificationsEnabled: schedule.notificationsEnabled,
+            earlyOffsetMinutes: schedule.earlyOffsetMinutes
         });
 
         const populatedReminder = await reminder.populate("pet", "name");
         return res.status(201).json(formatReminder(populatedReminder));
     } catch (error) {
+        if (error instanceof ReminderInputError) {
+            return res.status(error.statusCode).json({ message: error.message });
+        }
+
         if (error.name === "ValidationError") {
             const message = Object.values(error.errors)
                 .map((item) => item.message)
@@ -103,7 +144,20 @@ async function updateReminder(req, res) {
         }
 
         const reminder = result.reminder;
-        const { pet, title, type, description, date, time, repeat, recurrence, completed } = req.body;
+        const {
+            pet,
+            title,
+            type,
+            description,
+            date,
+            time,
+            repeat,
+            recurrence,
+            completed,
+            timezone,
+            notificationsEnabled,
+            earlyOffsetMinutes
+        } = req.body;
 
         if (title !== undefined) {
             if (!title || !String(title).trim()) {
@@ -121,23 +175,55 @@ async function updateReminder(req, res) {
         }
 
         if (type !== undefined) reminder.type = type;
-        if (description !== undefined) reminder.description = description;
-        if (date !== undefined) reminder.date = date || undefined;
-        if (time !== undefined) reminder.time = time;
-        if (recurrence !== undefined || repeat !== undefined) {
-            const normalizedRecurrence = sanitizeRecurrence(
-                recurrence !== undefined ? recurrence : reminder.recurrence,
-                repeat !== undefined ? repeat : reminder.repeat
-            );
-            reminder.recurrence = normalizedRecurrence;
-            reminder.repeat = toLegacyRepeat(normalizedRecurrence);
+        if (description !== undefined) {
+            const descriptionResult = cleanDescription(description);
+            if (descriptionResult.error) {
+                return res.status(400).json({ message: descriptionResult.error });
+            }
+            reminder.description = descriptionResult.text;
         }
-        if (completed !== undefined) reminder.completed = completed;
+        if (completed !== undefined && recurrence === undefined && date === undefined && time === undefined) {
+            reminder.completed = completed;
+        }
+
+        const scheduleFieldsChanged = date !== undefined || time !== undefined || timezone !== undefined
+            || recurrence !== undefined || repeat !== undefined || earlyOffsetMinutes !== undefined
+            || notificationsEnabled !== undefined;
+        if (scheduleFieldsChanged) {
+            const schedule = buildReminderSchedule({
+                date: date !== undefined ? date : reminder.date,
+                time: time !== undefined ? time : reminder.time,
+                timezone: timezone !== undefined ? timezone : reminder.timezone,
+                recurrence: recurrence !== undefined ? recurrence : reminder.recurrence,
+                repeat: repeat !== undefined ? repeat : reminder.repeat,
+                notificationsEnabled: notificationsEnabled !== undefined
+                    ? notificationsEnabled
+                    : reminder.notificationsEnabled,
+                earlyOffsetMinutes: earlyOffsetMinutes !== undefined
+                    ? earlyOffsetMinutes
+                    : reminder.earlyOffsetMinutes
+            });
+            reminder.date = schedule.date;
+            reminder.time = schedule.time;
+            reminder.timezone = schedule.timezone;
+            reminder.recurrence = schedule.recurrence;
+            reminder.repeat = schedule.repeat;
+            reminder.nextOccurrence = schedule.nextOccurrence;
+            reminder.notificationsEnabled = schedule.notificationsEnabled;
+            reminder.earlyOffsetMinutes = schedule.earlyOffsetMinutes;
+            if (schedule.recurrence.frequency !== "none") {
+                reminder.completed = false;
+            }
+        }
 
         const updatedReminder = await reminder.save();
         const populatedReminder = await updatedReminder.populate("pet", "name");
         return res.status(200).json(formatReminder(populatedReminder));
     } catch (error) {
+        if (error instanceof ReminderInputError) {
+            return res.status(error.statusCode).json({ message: error.message });
+        }
+
         if (error.name === "ValidationError") {
             const message = Object.values(error.errors)
                 .map((item) => item.message)
@@ -194,26 +280,38 @@ async function completeReminder(req, res) {
         }
 
         const reminder = result.reminder;
+        const plan = planCompletion(reminder.toObject(), new Date());
 
-        if (reminder.completed) {
+        if (plan.duplicate) {
             return res.status(200).json(formatReminder(reminder));
         }
 
-        reminder.completed = true;
+        const key = plan.occurrenceKey;
+        const claimed = await Reminder.findOneAndUpdate(
+            {
+                _id: reminder._id,
+                owner: req.user.id,
+                "completions.occurrenceKey": { $ne: key }
+            },
+            { $set: plan.set },
+            { new: true }
+        ).populate("pet", "name");
 
-        if (!reminder.pointsAwarded) {
-            const petName = reminder.pet && reminder.pet.name ? reminder.pet.name : "your pet";
+        if (!claimed) {
+            const current = await Reminder.findById(reminder._id).populate("pet", "name");
+            return res.status(200).json(formatReminder(current || reminder));
+        }
+
+        if (plan.awardPoints) {
+            const petName = claimed.pet && claimed.pet.name ? claimed.pet.name : "your pet";
             await addRewardPoints(
                 req.user.id,
                 COMPLETE_REWARD_POINTS,
-                `Completed "${reminder.title}" for ${petName}`
+                `Completed "${claimed.title}" for ${petName}`
             );
-            reminder.pointsAwarded = true;
         }
 
-        const updatedReminder = await reminder.save();
-        const populatedReminder = await updatedReminder.populate("pet", "name");
-        return res.status(200).json(formatReminder(populatedReminder));
+        return res.status(200).json(formatReminder(claimed));
     } catch (error) {
         return sendServerError(res, error);
     }

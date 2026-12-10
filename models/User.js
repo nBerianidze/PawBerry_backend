@@ -47,6 +47,15 @@ const userSchema = new mongoose.Schema(
             type: String,
             required: [true, "Password is required"],
             minlength: [6, "Password must be at least 6 characters"]
+        },
+        privacyPolicyAcceptedAt: {
+            type: Date,
+            default: null
+        },
+        privacyPolicyVersion: {
+            type: String,
+            trim: true,
+            default: ""
         }
     },
     { timestamps: true }

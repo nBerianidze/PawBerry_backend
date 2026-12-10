@@ -40,6 +40,8 @@ function validBody(overrides = {}) {
         phone: "555",
         dateOfBirth: "2000-01-01",
         password: "secret1",
+        acceptedPrivacyPolicy: true,
+        privacyPolicyVersion: "1.0",
         ...overrides
     };
 }

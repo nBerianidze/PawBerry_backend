@@ -11,6 +11,7 @@ const reminderRoutes = require("./routes/reminderRoutes");
 const rewardRoutes = require("./routes/rewardRoutes");
 const dashboardRoutes = require("./routes/dashboardRoutes");
 const uploadRoutes = require("./routes/uploadRoutes");
+const feedbackRoutes = require("./routes/feedbackRoutes");
 
 const app = express();
 
@@ -33,6 +34,7 @@ app.use("/api/reminders", reminderRoutes);
 app.use("/api/rewards", rewardRoutes);
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/uploads", uploadRoutes);
+app.use("/api/feedback", feedbackRoutes);
 
 app.use((req, res) => {
     res.status(404).json({ message: "Route not found" });

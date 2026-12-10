@@ -57,6 +57,8 @@ function formatRecurrence(recurrence) {
         unit: recurrence.unit || "day",
         weekDays: Array.isArray(recurrence.weekDays) ? recurrence.weekDays : [],
         monthDay: recurrence.monthDay ?? null,
+        anchorMonth: recurrence.anchorMonth ?? null,
+        anchorDay: recurrence.anchorDay ?? null,
         ends: recurrence.ends || "never",
         endDate: formatDate(recurrence.endDate)
     };
@@ -85,6 +87,10 @@ function formatReminder(reminder) {
         description: reminder.description || "",
         date: formatDate(reminder.date),
         time: reminder.time || "",
+        timezone: reminder.timezone || "",
+        nextOccurrence: reminder.nextOccurrence ? new Date(reminder.nextOccurrence).toISOString() : null,
+        notificationsEnabled: reminder.notificationsEnabled !== false,
+        earlyOffsetMinutes: reminder.earlyOffsetMinutes || 0,
         repeat: reminder.repeat,
         recurrence,
         completed: reminder.completed,

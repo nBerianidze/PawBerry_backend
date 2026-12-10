@@ -6,6 +6,10 @@ const {
     assertDomainCanReceiveMail,
     normalizeRegistrationEmail
 } = require("../utils/emailValidation");
+const {
+    PRIVACY_POLICY_VERSION,
+    acceptsCurrentPrivacyPolicy
+} = require("../utils/privacyPolicy");
 
 function createToken(userId) {
     return jwt.sign({ id: userId }, process.env.JWT_SECRET, {
@@ -23,7 +27,17 @@ function sendEmailError(res, error) {
 
 async function register(req, res) {
     try {
-        const { firstName, lastName, username, email, phone, dateOfBirth, password } = req.body;
+        const {
+            firstName,
+            lastName,
+            username,
+            email,
+            phone,
+            dateOfBirth,
+            password,
+            acceptedPrivacyPolicy,
+            privacyPolicyVersion
+        } = req.body;
 
         if (!firstName || !lastName || !username || !email || !password) {
             return res.status(400).json({
@@ -44,6 +58,14 @@ async function register(req, res) {
         if (password.length < 6) {
             return res.status(400).json({
                 message: "Password must be at least 6 characters"
+            });
+        }
+
+        if (!acceptsCurrentPrivacyPolicy(acceptedPrivacyPolicy, privacyPolicyVersion)) {
+            return res.status(400).json({
+                message: "You must accept the Privacy Policy before creating an account.",
+                field: "privacyPolicy",
+                code: "privacy_policy_required"
             });
         }
 
@@ -80,7 +102,9 @@ async function register(req, res) {
             email: storedEmail,
             phone: phone ? String(phone).trim() : "",
             dateOfBirth: dateOfBirth || undefined,
-            password
+            password,
+            privacyPolicyAcceptedAt: new Date(),
+            privacyPolicyVersion: PRIVACY_POLICY_VERSION
         });
 
         if (!process.env.JWT_SECRET) {

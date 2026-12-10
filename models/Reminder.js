@@ -34,6 +34,14 @@ const recurrenceSchema = new mongoose.Schema(
             type: Number,
             default: null
         },
+        anchorMonth: {
+            type: Number,
+            default: null
+        },
+        anchorDay: {
+            type: Number,
+            default: null
+        },
         ends: {
             type: String,
             default: "never"
@@ -96,8 +104,39 @@ const reminderSchema = new mongoose.Schema(
                 unit: "day",
                 weekDays: [],
                 monthDay: null,
+                anchorMonth: null,
+                anchorDay: null,
                 ends: "never"
             })
+        },
+        timezone: {
+            type: String,
+            trim: true,
+            default: ""
+        },
+        nextOccurrence: {
+            type: Date
+        },
+        notificationsEnabled: {
+            type: Boolean,
+            default: true
+        },
+        earlyOffsetMinutes: {
+            type: Number,
+            default: 0
+        },
+        completions: {
+            type: [
+                new mongoose.Schema(
+                    {
+                        occurrenceKey: { type: String, required: true },
+                        completedAt: { type: Date, default: Date.now },
+                        pointsAwarded: { type: Boolean, default: false }
+                    },
+                    { _id: false }
+                )
+            ],
+            default: []
         },
         completed: {
             type: Boolean,
